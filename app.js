@@ -3,6 +3,12 @@
   const STORAGE_THEME_KEY = "pocketpage_abjadi_theme_v1";
   const STORAGE_USER_KEY = "pocketpage_abjadi_user_v1";
 
+  // مزامنة الغرفة بين الأجهزة عبر وسيط MQTT عام (بلا حساب ولا خادم خاص).
+  // الرسائل لا تُحفظ على الوسيط، لذا نعيد بثّ الحالة كل بضع ثوانٍ.
+  const MQTT_URL = "wss://broker.emqx.io:8084/mqtt";
+  const SYNC_PREFIX = "abjadi/v1/room/";
+  const DEVICE_ID = "d_" + Math.random().toString(36).slice(2, 10);
+
   const CATEGORIES = [
     { key: "ANIMAL", label: "🐾 حيوان" },
     { key: "PERSON", label: "👤 إنسان" },
@@ -69,8 +75,14 @@
   }
 
   function saveRooms(rooms) {
+    const code = getRoomCodeFromUrl() || activeCode;
+    if (code && rooms[code]) {
+      rooms[code].updatedAt = Date.now();
+      rooms[code].updatedBy = DEVICE_ID;
+    }
     localStorage.setItem(STORAGE_ROOMS_KEY, JSON.stringify(rooms));
     channel.postMessage({ type: "ROOMS_UPDATED" });
+    if (code && rooms[code]) schedulePublish(code);
   }
 
   function getCurrentUser() {
@@ -94,6 +106,393 @@
       console.warn("تعذر تحميل words.json؛ سيستمر اللعب دون قاموس مرجعي.", err);
       WORD_LISTS = {};
     }
+  }
+
+  // ---------- مزامنة الغرف بين الأجهزة ----------
+
+  let mqttClient = null;
+  let mqttReady = false;
+  let mqttTopic = "";
+  let activeCode = "";
+  let netState = "off";
+  let netLoading = false;
+  let libPromise = null;
+  let publishedJson = "";
+  let publishTimer = null;
+  let heartbeatTimer = null;
+  let pendingJoin = null;
+  let joinWaitTimer = null;
+  let joinFailed = false;
+
+  function netPossible() {
+    return Boolean(window.mqtt) || netLoading;
+  }
+
+  function ensureLib() {
+    if (window.mqtt) {
+      ensureClient();
+      bindActive();
+      return;
+    }
+    if (libPromise) return;
+    netLoading = true;
+    libPromise = new Promise((resolve) => {
+      const urls = [
+        "https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js",
+        "https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"
+      ];
+      let index = 0;
+      const tryNext = () => {
+        if (index >= urls.length) {
+          netLoading = false;
+          resolve(false);
+          render();
+          return;
+        }
+        const script = document.createElement("script");
+        script.src = urls[index++];
+        script.onload = () => {
+          netLoading = false;
+          resolve(true);
+          ensureClient();
+          bindActive();
+          render();
+        };
+        script.onerror = tryNext;
+        document.head.appendChild(script);
+      };
+      tryNext();
+    });
+  }
+
+  function ensureClient() {
+    if (mqttClient || !window.mqtt) return;
+    netState = "connecting";
+    mqttClient = window.mqtt.connect(MQTT_URL, {
+      clientId: "abjadi_" + Math.random().toString(16).slice(2, 12),
+      clean: true,
+      connectTimeout: 9000,
+      reconnectPeriod: 4000,
+      keepalive: 30
+    });
+    mqttClient.on("connect", () => {
+      mqttReady = true;
+      netState = "online";
+      bindActive();
+      render();
+    });
+    mqttClient.on("reconnect", () => {
+      netState = "connecting";
+    });
+    mqttClient.on("close", () => {
+      mqttReady = false;
+      netState = "connecting";
+    });
+    mqttClient.on("error", () => {});
+    mqttClient.on("message", (topic, payload) => onNetMessage(topic, payload));
+  }
+
+  function bindActive() {
+    if (!activeCode || !mqttReady || !mqttClient) return;
+    const topic = SYNC_PREFIX + activeCode;
+    if (mqttTopic !== topic) {
+      if (mqttTopic) mqttClient.unsubscribe(mqttTopic);
+      mqttTopic = topic;
+      mqttClient.subscribe(topic, { qos: 1 });
+    }
+    requestState();
+    publishRoom(activeCode, true);
+  }
+
+  function syncRoom(code) {
+    if (!code) return;
+    activeCode = code;
+    startHeartbeat();
+    if (window.mqtt) {
+      ensureClient();
+      bindActive();
+    } else {
+      ensureLib();
+    }
+  }
+
+  function stopSync() {
+    activeCode = "";
+    publishedJson = "";
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+    if (publishTimer) clearTimeout(publishTimer);
+    publishTimer = null;
+    if (mqttReady && mqttClient && mqttTopic) mqttClient.unsubscribe(mqttTopic);
+    mqttTopic = "";
+  }
+
+  function startHeartbeat() {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    heartbeatTimer = setInterval(() => {
+      if (activeCode && mqttReady) publishRoom(activeCode, true);
+    }, 5000);
+  }
+
+  function requestState() {
+    if (!mqttReady || !mqttClient || !activeCode) return;
+    mqttClient.publish(
+      SYNC_PREFIX + activeCode,
+      JSON.stringify({ type: "SYNC_REQ", from: DEVICE_ID }),
+      { qos: 1 }
+    );
+  }
+
+  function schedulePublish(code) {
+    if (!code || !mqttReady) return;
+    if (publishTimer) clearTimeout(publishTimer);
+    publishTimer = setTimeout(() => {
+      if (activeCode === code) publishRoom(code, false);
+    }, 250);
+  }
+
+  function publishRoom(code, force) {
+    if (!mqttReady || !mqttClient || !code) return;
+    const room = loadRooms()[code];
+    if (!room) return;
+    const json = JSON.stringify(room);
+    if (!force && json === publishedJson) return;
+    publishedJson = json;
+    mqttClient.publish(
+      SYNC_PREFIX + code,
+      JSON.stringify({ type: "STATE", from: DEVICE_ID, room }),
+      { qos: 1 }
+    );
+  }
+
+  const STATUS_RANK = { EMPTY: 0, UNVERIFIED: 1, NEEDS_REVIEW: 1, VALID: 2, REJECTED: 3 };
+
+  function pickAnswer(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    const ra = STATUS_RANK[a.status] || 0;
+    const rb = STATUS_RANK[b.status] || 0;
+    if (ra !== rb) return ra > rb ? a : b;
+    const ta = a.at || 0;
+    const tb = b.at || 0;
+    if (ta !== tb) return ta > tb ? a : b;
+    const pa = a.points || 0;
+    const pb = b.points || 0;
+    if (pa !== pb) return pa > pb ? a : b;
+    if (Boolean(a.isDuplicate) !== Boolean(b.isDuplicate)) return a.isDuplicate ? a : b;
+    return (a.raw || "") >= (b.raw || "") ? a : b;
+  }
+
+  function mergePlayers(newer, older) {
+    const byId = new Map();
+    (older.players || []).forEach((p) => byId.set(p.id, p));
+    (newer.players || []).forEach((p) => byId.set(p.id, { ...(byId.get(p.id) || {}), ...p }));
+    const order = [];
+    (newer.players || []).forEach((p) => {
+      if (!order.includes(p.id)) order.push(p.id);
+    });
+    (older.players || []).forEach((p) => {
+      if (!order.includes(p.id)) order.push(p.id);
+    });
+    return order.map((id) => byId.get(id));
+  }
+
+  function mergeRounds(newer, older) {
+    const nr = newer.round;
+    const or = older.round;
+    if (!nr) return nr || null;
+    if (!or || nr.number !== or.number) return nr;
+
+    const out = { ...nr };
+    const ids = [];
+    Object.keys(nr.answers || {}).forEach((id) => ids.push(id));
+    Object.keys(or.answers || {}).forEach((id) => {
+      if (!ids.includes(id)) ids.push(id);
+    });
+    out.answers = {};
+    ids.forEach((pid) => {
+      out.answers[pid] = {};
+      CATEGORIES.forEach((cat) => {
+        out.answers[pid][cat.key] = pickAnswer(or.answers?.[pid]?.[cat.key], nr.answers?.[pid]?.[cat.key]);
+      });
+    });
+
+    const disputes = new Map();
+    (or.disputes || []).forEach((d) => disputes.set(d.id, d));
+    (nr.disputes || []).forEach((d) => disputes.set(d.id, d));
+    out.disputes = [...disputes.values()];
+    return out;
+  }
+
+  // دمج حتمي (Deterministic) حتى تصل كل الأجهزة إلى نفس الحالة بلا حلقات نشر.
+  function mergeRoom(local, remote) {
+    if (!local) return remote;
+    if (!remote) return local;
+
+    const lt = local.updatedAt || 0;
+    const rt = remote.updatedAt || 0;
+    let newer;
+    let older;
+    if (lt !== rt) {
+      newer = lt > rt ? local : remote;
+      older = newer === local ? remote : local;
+    } else {
+      const lk = (local.updatedBy || "") + "|" + JSON.stringify(local);
+      const rk = (remote.updatedBy || "") + "|" + JSON.stringify(remote);
+      newer = lk >= rk ? local : remote;
+      older = newer === local ? remote : local;
+    }
+
+    const out = { ...newer };
+    out.players = mergePlayers(newer, older);
+    out.round = mergeRounds(newer, older);
+    out.updatedAt = Math.max(lt, rt);
+    out.updatedBy = newer.updatedBy || "";
+    return out;
+  }
+
+  function onNetMessage(topic, payload) {
+    if (!topic.startsWith(SYNC_PREFIX)) return;
+    const code = topic.slice(SYNC_PREFIX.length);
+    let msg;
+    try {
+      msg = JSON.parse(payload.toString());
+    } catch {
+      return;
+    }
+    if (!msg || !msg.type || msg.from === DEVICE_ID) return;
+
+    if (msg.type === "SYNC_REQ") {
+      if (loadRooms()[code]) publishRoom(code, true);
+      return;
+    }
+    if (msg.type !== "STATE" || !msg.room || msg.room.code !== code) return;
+    applyRemoteRoom(code, msg.room);
+  }
+
+  function evaluateRound(room) {
+    const round = room.round;
+    if (!round) return;
+    room.players.forEach((p) => {
+      CATEGORIES.forEach((cat) => {
+        if (round.disabledCategories.includes(cat.key)) return;
+        const ans = round.answers?.[p.id]?.[cat.key];
+        if (!ans || ans.status === "REJECTED") return;
+        ans.status = evaluateAnswer(ans.raw, cat.key, round.letter, room.settings.letterPosition);
+      });
+    });
+    recalculateScores(room);
+  }
+
+  function applyRemoteRoom(code, remote) {
+    if (activeCode && code !== activeCode) return;
+    const rooms = loadRooms();
+    const local = rooms[code];
+    const merged = mergeRoom(local, remote);
+    if (merged.round && (merged.phase === "REVIEW" || merged.phase === "FINISHED")) {
+      evaluateRound(merged);
+    }
+
+    const before = local ? JSON.stringify(local) : "";
+    const after = JSON.stringify(merged);
+    if (after && after !== before) {
+      rooms[code] = merged;
+      localStorage.setItem(STORAGE_ROOMS_KEY, JSON.stringify(rooms));
+      channel.postMessage({ type: "ROOMS_UPDATED" });
+    }
+
+    if (after) {
+      joinFailed = false;
+      if (joinWaitTimer) clearTimeout(joinWaitTimer);
+    }
+
+    // إن كانت نسختنا تحتوي شيئاً لا يملكه المرسل (إجابة جديدة مثلاً)، نردّ بالكامل.
+    if (local && JSON.stringify(mergeRoom(remote, local)) !== JSON.stringify(remote)) {
+      publishRoom(code, true);
+    }
+
+    if (pendingJoin && pendingJoin.code === code) {
+      tryPendingJoin(code);
+      return;
+    }
+    if (after && after !== before) renderPreservingFocus();
+  }
+
+  function renderPreservingFocus() {
+    const el = document.activeElement;
+    const id = el && el.id ? el.id : "";
+    const start = el && typeof el.selectionStart === "number" ? el.selectionStart : null;
+    render();
+    if (!id) return;
+    const next = document.getElementById(id);
+    if (!next) return;
+    next.focus();
+    if (start !== null && typeof next.setSelectionRange === "function") {
+      try {
+        next.setSelectionRange(start, start);
+      } catch {
+        /* بعض أنواع الحقول لا تدعم ذلك */
+      }
+    }
+  }
+
+  function armJoinTimeout(code) {
+    joinFailed = false;
+    if (joinWaitTimer) clearTimeout(joinWaitTimer);
+    joinWaitTimer = setTimeout(() => {
+      if (!loadRooms()[code]) {
+        joinFailed = true;
+        render();
+      }
+    }, 8000);
+  }
+
+  function retryNetwork(code) {
+    if (!code) return;
+    joinFailed = false;
+    armJoinTimeout(code);
+    if (window.mqtt) {
+      syncRoom(code);
+      render();
+      return;
+    }
+    libPromise = null;
+    syncRoom(code);
+    render();
+  }
+
+  function tryPendingJoin(code) {
+    if (!pendingJoin || pendingJoin.code !== code) return;
+    const rooms = loadRooms();
+    const room = rooms[code];
+    if (!room) return;
+
+    const nick = pendingJoin.nick;
+    const playerId = "p_" + Math.random().toString(36).slice(2, 9);
+    room.players.push({
+      id: playerId,
+      name: nick,
+      isHost: false,
+      score: 0,
+      lastRoundPoints: 0,
+      submitted: false
+    });
+    if (room.round && !room.round.answers[playerId]) {
+      room.round.answers[playerId] = {};
+      CATEGORIES.forEach((cat) => {
+        room.round.answers[playerId][cat.key] = {
+          raw: "",
+          status: "EMPTY",
+          points: 0,
+          isDuplicate: false
+        };
+      });
+    }
+
+    pendingJoin = null;
+    setCurrentUser({ playerId, name: nick, roomCode: code });
+    saveRooms(rooms);
+    render();
   }
 
   function makeCode() {
@@ -399,6 +798,7 @@
         saveRooms(rooms);
         setCurrentUser({ playerId, name: nick, roomCode: code });
         setRoomInUrl(code);
+        syncRoom(code);
         render();
       });
     }
@@ -417,7 +817,12 @@
         const rooms = loadRooms();
         const room = rooms[code];
         if (!room) {
-          formError = "لم نعثر على هذه الغرفة.";
+          // قد تكون الغرفة على جهاز آخر؛ ننتظر وصول حالتها من الشبكة.
+          pendingJoin = { code, nick };
+          formError = "";
+          setRoomInUrl(code);
+          syncRoom(code);
+          armJoinTimeout(code);
           render();
           return;
         }
@@ -444,6 +849,7 @@
         saveRooms(rooms);
         setCurrentUser({ playerId, name: nick, roomCode: code });
         setRoomInUrl(code);
+        syncRoom(code);
         render();
       });
     }
@@ -477,7 +883,9 @@
           return;
         }
         const playerId = "p_" + Math.random().toString(36).slice(2, 9);
-        room.players.push({
+        const rooms = loadRooms();
+        const latest = rooms[room.code] || room;
+        latest.players.push({
           id: playerId,
           name: nick,
           isHost: false,
@@ -485,10 +893,10 @@
           lastRoundPoints: 0,
           submitted: false
         });
-        if (room.round && !room.round.answers[playerId]) {
-          room.round.answers[playerId] = {};
+        if (latest.round && !latest.round.answers[playerId]) {
+          latest.round.answers[playerId] = {};
           CATEGORIES.forEach((cat) => {
-            room.round.answers[playerId][cat.key] = {
+            latest.round.answers[playerId][cat.key] = {
               raw: "",
               status: "EMPTY",
               points: 0,
@@ -496,11 +904,11 @@
             };
           });
         }
-        const rooms = loadRooms();
-        rooms[room.code] = room;
+        rooms[room.code] = latest;
         saveRooms(rooms);
         setCurrentUser({ playerId, name: nick, roomCode: room.code });
         formError = "";
+        syncRoom(room.code);
         render();
       });
       return;
@@ -508,11 +916,16 @@
 
     const isHost = Boolean(me.isHost);
     const shareUrl = window.location.href;
+    const netBadge = !netPossible()
+      ? `<span class="pill-gray" title="تعذر الاتصال بالشبكة؛ اللعب داخل هذا المتصفح فقط">📴 محلي</span>`
+      : netState === "online"
+        ? `<span class="pill-gray" title="متصل بالغرفة عبر الإنترنت">🌐 متصل</span>`
+        : `<span class="pill-gray" title="جارٍ الاتصال بالغرفة...">⏳ اتصال</span>`;
 
     const headerHtml = `
       <section class="card letter-banner">
         <div>
-          <p class="muted">غرفة <strong>${room.code}</strong></p>
+          <p class="muted">غرفة <strong>${room.code}</strong> ${netBadge}</p>
           <p class="muted">أهلاً <strong>${me.name}</strong> ${isHost ? "• مضيف الغرفة" : ""}</p>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -773,6 +1186,7 @@
         if (!r || !r.round || r.phase !== "PLAYING") return;
         const catKey = e.target.getAttribute("data-cat");
         r.round.answers[me.id][catKey].raw = e.target.value;
+        r.round.answers[me.id][catKey].at = Date.now();
         saveRooms(latestRooms);
       });
     });
@@ -945,24 +1359,39 @@
   function render() {
     const code = getRoomCodeFromUrl();
     if (!code) {
+      if (activeCode) stopSync();
       renderHome();
       return;
     }
     const rooms = loadRooms();
     const room = rooms[code];
     if (!room) {
-      appContainer.innerHTML = `
+      const waiting = netPossible() && !joinFailed;
+      appContainer.innerHTML = waiting ? `
+        <section class="card">
+          <h2 class="title-md">جارٍ الاتصال بالغرفة ${escapeHtml(code)}…</h2>
+          <p class="muted">ننتظر وصول بيانات الغرفة من جهاز المضيف. تأكد أن أحداً في الغرفة ما زال يفتح الصفحة.</p>
+          <div class="field">
+            <button id="notFoundHomeBtn" type="button" class="btn btn-gray btn-full">العودة للرئيسية</button>
+          </div>
+        </section>
+      ` : `
         <section class="card">
           <h2 class="title-md">الغرفة غير موجودة</h2>
-          <p class="muted">تأكد من رمز الغرفة أو أنشئ غرفة جديدة.</p>
-          <div class="field">
-            <button id="notFoundHomeBtn" type="button" class="btn btn-red">العودة للرئيسية</button>
+          <p class="muted">تأكد من رمز الغرفة، أو أن المضيف ما زال يفتح الصفحة، ثم أعد المحاولة.</p>
+          <div class="grid-2 field">
+            <button id="retryJoinBtn" type="button" class="btn btn-red">إعادة المحاولة</button>
+            <button id="notFoundHomeBtn" type="button" class="btn btn-gray">العودة للرئيسية</button>
           </div>
         </section>
       `;
       document.getElementById("notFoundHomeBtn")?.addEventListener("click", () => {
+        pendingJoin = null;
         setRoomInUrl("");
         render();
+      });
+      document.getElementById("retryJoinBtn")?.addEventListener("click", () => {
+        retryNetwork(code);
       });
       return;
     }
@@ -971,17 +1400,22 @@
 
   channel.addEventListener("message", (event) => {
     if (event.data?.type === "ROOMS_UPDATED") {
-      render();
+      renderPreservingFocus();
     }
   });
 
   window.addEventListener("storage", (event) => {
     if (event.key === STORAGE_ROOMS_KEY) {
-      render();
+      renderPreservingFocus();
     }
   });
 
   initTheme();
+  const bootCode = getRoomCodeFromUrl();
+  if (bootCode) {
+    syncRoom(bootCode);
+    if (!loadRooms()[bootCode]) armJoinTimeout(bootCode);
+  }
   render();
   loadWordLists();
 })();
