@@ -315,3 +315,22 @@ body {
   color: var(--red);
   word-break: break-word;
 }
+
+.lookup-verdict {
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 14px;
+}
+
+.lookup-verdict.is-known {
+  color: #16a34a;
+}
+
+.lookup-verdict.is-unknown {
+  color: var(--muted);
+}
+
+html.dark .lookup-verdict.is-known {
+  color: #4ade80;
+}
