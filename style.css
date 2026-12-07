@@ -285,3 +285,33 @@ body {
   color: var(--muted);
   margin-top: 24px;
 }
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(9, 9, 11, 0.55);
+}
+
+.modal {
+  width: 100%;
+  max-width: 420px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 20px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.35);
+}
+
+.lookup-word {
+  margin: 0 0 14px;
+  text-align: center;
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--red);
+  word-break: break-word;
+}
