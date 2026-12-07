@@ -128,6 +128,15 @@
     return code;
   }
 
+  function escapeHtml(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
   function normalizeWord(str) {
     let clean = String(str || "")
       .trim()
@@ -665,11 +674,8 @@
                   </div>
                   <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <span class="pill">${ans.points} نقطة</span>
-                    ${ans.status === "UNVERIFIED" || ans.status === "NEEDS_REVIEW"
-                      ? `<span class="pill-gray">غير مؤكدة</span>`
-                      : ""}
                     ${hasWord ? `
-                      <button type="button" class="btn btn-gray btn-sm lookup-btn" data-q="${cat.label} ${ans.raw}">تحقق</button>
+                      <button type="button" class="btn btn-gray btn-sm lookup-btn" data-q="${escapeHtml(ans.raw)}">تحقق</button>
                       ${p.id !== me.id ? `<button type="button" class="btn btn-gray btn-sm dispute-open-btn" data-pid="${p.id}" data-cat="${cat.key}" data-word="${ans.raw.replace(/"/g, "&quot;")}">اعتراض</button>` : ""}
                     ` : ""}
                   </div>
@@ -680,15 +686,17 @@
         `).join("")}
 
         ${lookupQuery ? `
-          <section class="card">
-            <p class="muted">نص البحث المقترح (لن يُرسل تلقائياً):</p>
-            <strong>${lookupQuery}</strong>
-            <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
-              <a class="btn btn-red btn-sm" style="text-decoration:none" target="_blank" rel="noopener noreferrer" href="https://www.google.com/search?q=${encodeURIComponent(lookupQuery)}">بحث Google</a>
-              <a class="btn btn-gray btn-sm" style="text-decoration:none" target="_blank" rel="noopener noreferrer" href="https://ar.wikipedia.org/w/index.php?search=${encodeURIComponent(lookupQuery)}">بحث Wikipedia</a>
-              <button id="closeLookupBtn" type="button" class="btn btn-gray btn-sm">إغلاق</button>
+          <div class="modal-overlay" id="lookupOverlay">
+            <div class="modal" role="dialog" aria-modal="true" aria-label="التحقق من الكلمة">
+              <p class="muted" style="text-align:center; margin-bottom:6px">تحقق من الكلمة</p>
+              <p class="lookup-word">${escapeHtml(lookupQuery)}</p>
+              <div class="grid-2">
+                <a class="btn btn-red" style="text-decoration:none; text-align:center" target="_blank" rel="noopener noreferrer" href="https://www.google.com/search?q=${encodeURIComponent(lookupQuery)}">بحث Google</a>
+                <a class="btn btn-gray" style="text-decoration:none; text-align:center" target="_blank" rel="noopener noreferrer" href="https://ar.wikipedia.org/w/index.php?search=${encodeURIComponent(lookupQuery)}">بحث Wikipedia</a>
+              </div>
+              <button id="closeLookupBtn" type="button" class="btn btn-gray btn-full field">إغلاق</button>
             </div>
-          </section>
+          </div>
         ` : ""}
 
         ${disputeModal ? `
@@ -838,6 +846,13 @@
         lookupQuery = btn.getAttribute("data-q") || "";
         render();
       });
+    });
+
+    document.getElementById("lookupOverlay")?.addEventListener("click", (e) => {
+      if (e.target.id === "lookupOverlay") {
+        lookupQuery = "";
+        render();
+      }
     });
 
     document.getElementById("closeLookupBtn")?.addEventListener("click", () => {
