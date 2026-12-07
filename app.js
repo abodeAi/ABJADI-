@@ -34,12 +34,41 @@
     "المسد", "الإخلاص", "الفلق", "الناس"
   ];
 
+  // قائمة كلمات مرجعية لتحسين التحقق. ليست شاملة، لذلك أي إجابة
+  // صحيحة الحرف وغير موجودة هنا تُقبل مبدئياً وتُعلَّم "غير مؤكدة"
+  // (انظر evaluateAnswer) بدلاً من إلغائها.
   const SAMPLE_WORDS = {
-    ANIMAL: ["أسد", "نمر", "فيل", "زرافة", "حصان", "جمل", "قطة", "كلب", "غزال", "أرنب", "حوت", "بطريق"],
-    PERSON: ["أحمد", "محمد", "علي", "عمر", "خالد", "سارة", "فاطمة", "ليلى", "نور", "يوسف", "مريم", "طارق"],
-    INANIMATE: ["قلم", "كتاب", "باب", "كرسي", "طاولة", "هاتف", "ساعة", "مفتاح", "كأس", "مرآة", "حقيبة", "سفينة"],
-    PLANT: ["موز", "تفاح", "برتقال", "عنب", "تين", "نخلة", "وردة", "ياسمين", "ريحان", "زيتون", "رمان", "ليمون"],
-    COUNTRY: ["السعودية", "مصر", "الإمارات", "قطر", "الكويت", "البحرين", "عمان", "الأردن", "لبنان", "المغرب", "تونس", "الجزائر"]
+    ANIMAL: [
+      "أسد", "نمر", "فيل", "زرافة", "حصان", "جمل", "قطة", "كلب", "غزال", "أرنب",
+      "حوت", "بطريق", "دب", "ذئب", "ثعلب", "ضبع", "خروف", "ماعز", "بقرة", "دجاجة",
+      "ديك", "حمامة", "نسر", "صقر", "بومة", "عصفور", "سمكة", "قرش", "سلحفاة", "ضفدع",
+      "ثعبان", "نحلة", "نملة", "فراشة", "عنكبوت", "جراد", "خفاش", "قرد", "كنغر", "دودة"
+    ],
+    PERSON: [
+      "أحمد", "محمد", "علي", "عمر", "خالد", "سارة", "فاطمة", "ليلى", "نور", "يوسف",
+      "مريم", "طارق", "حسن", "حسين", "عائشة", "زينب", "رنا", "هدى", "سلمى", "رامي",
+      "سامي", "كريم", "وليد", "ياسر", "عادل", "فهد", "سلطان", "نورة", "ريم", "دانة",
+      "لمى", "منى", "سعاد", "نادية", "هالة", "غادة", "رشا", "عبلة", "أنس", "بشار"
+    ],
+    INANIMATE: [
+      "قلم", "كتاب", "باب", "كرسي", "طاولة", "هاتف", "ساعة", "مفتاح", "كأس", "مرآة",
+      "حقيبة", "سفينة", "سيارة", "طائرة", "قطار", "دراجة", "نافذة", "سرير", "وسادة", "ثلاجة",
+      "مكواة", "ملعقة", "شوكة", "سكين", "صحن", "كوب", "مصباح", "مروحة", "تلفاز", "حاسوب",
+      "لوحة", "مقص", "مسطرة", "ممحاة", "دفتر", "محفظة", "نظارة", "قميص", "حذاء", "قبعة"
+    ],
+    PLANT: [
+      "موز", "تفاح", "برتقال", "عنب", "تين", "نخلة", "وردة", "ياسمين", "ريحان", "زيتون",
+      "رمان", "ليمون", "خوخ", "مشمش", "كمثرى", "فراولة", "بطيخ", "شمام", "أناناس", "مانجو",
+      "جوافة", "توت", "صبار", "نعناع", "بابونج", "زعتر", "شجرة", "عشب", "قمح", "أرز",
+      "شعير", "ذرة", "بامية", "خيار", "طماطم", "بصل", "ثوم", "جزر", "فجل", "بقدونس"
+    ],
+    COUNTRY: [
+      "السعودية", "مصر", "الإمارات", "قطر", "الكويت", "البحرين", "عمان", "الأردن", "لبنان", "المغرب",
+      "تونس", "الجزائر", "ليبيا", "السودان", "اليمن", "سوريا", "العراق", "فلسطين", "موريتانيا", "الصومال",
+      "جيبوتي", "تركيا", "إيران", "باكستان", "الهند", "الصين", "اليابان", "كوريا", "إندونيسيا", "ماليزيا",
+      "نيجيريا", "كينيا", "إثيوبيا", "السنغال", "البرازيل", "الأرجنتين", "كندا", "أمريكا", "فرنسا", "ألمانيا",
+      "إيطاليا", "إسبانيا", "روسيا", "بريطانيا"
+    ]
   };
 
   const appContainer = document.getElementById("appContainer");
@@ -121,14 +150,11 @@
     return pos === "START" ? w.startsWith(l) : w.endsWith(l);
   }
 
+  // لا يمكن معرفة كل الكلمات الصحيحة لفئة مفتوحة، لذلك لا نعطّل الفئات
+  // المفتوحة. قائمة السور فقط مجموعة مكتملة يمكن الاعتماد عليها.
   function getDisabledCategories(letter, pos) {
-    const disabled = [];
-    for (const cat of CATEGORIES) {
-      const list = cat.key === "SURAH" ? QURAN_SURAHS : (SAMPLE_WORDS[cat.key] || []);
-      const hasMatch = list.some((item) => matchesLetter(item, letter, pos));
-      if (!hasMatch) disabled.push(cat.key);
-    }
-    return disabled;
+    const surahMatches = QURAN_SURAHS.some((item) => matchesLetter(item, letter, pos));
+    return surahMatches ? [] : ["SURAH"];
   }
 
   function pickRoundLetter(pos, usedLetters) {
@@ -144,6 +170,13 @@
     return { letter: "ا", disabled: getDisabledCategories("ا", pos) };
   }
 
+  // حالات الإجابة التي تُحتسب لها نقاط. "UNVERIFIED" تعني أن الكلمة
+  // مطابقة للحرف لكنها غير موجودة في قائمتنا المرجعية القصيرة، لذلك
+  // نمنحها النقاط مبدئياً ويمكن رفضها عبر الاعتراض.
+  function isScoringStatus(status) {
+    return status === "VALID" || status === "UNVERIFIED" || status === "NEEDS_REVIEW";
+  }
+
   function evaluateAnswer(word, catKey, letter, pos) {
     const trimmed = String(word || "").trim();
     if (!trimmed) return "EMPTY";
@@ -152,7 +185,7 @@
     const norm = normalizeWord(trimmed);
     const list = catKey === "SURAH" ? QURAN_SURAHS : (SAMPLE_WORDS[catKey] || []);
     const found = list.some((item) => normalizeWord(item) === norm);
-    return found ? "VALID" : "NEEDS_REVIEW";
+    return found ? "VALID" : "UNVERIFIED";
   }
 
   function recalculateScores(room) {
@@ -173,7 +206,8 @@
         if (!ans) return;
         ans.points = 0;
         ans.isDuplicate = false;
-        if (ans.status === "VALID") {
+        const fitsLetter = matchesLetter(ans.raw, round.letter, room.settings.letterPosition);
+        if (fitsLetter && isScoringStatus(ans.status)) {
           validItems.push({ player: p, ans, key: normalizeWord(ans.raw) });
         }
       });
@@ -631,6 +665,9 @@
                   </div>
                   <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <span class="pill">${ans.points} نقطة</span>
+                    ${ans.status === "UNVERIFIED" || ans.status === "NEEDS_REVIEW"
+                      ? `<span class="pill-gray">غير مؤكدة</span>`
+                      : ""}
                     ${hasWord ? `
                       <button type="button" class="btn btn-gray btn-sm lookup-btn" data-q="${cat.label} ${ans.raw}">تحقق</button>
                       ${p.id !== me.id ? `<button type="button" class="btn btn-gray btn-sm dispute-open-btn" data-pid="${p.id}" data-cat="${cat.key}" data-word="${ans.raw.replace(/"/g, "&quot;")}">اعتراض</button>` : ""}
