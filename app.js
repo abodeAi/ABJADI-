@@ -34,42 +34,8 @@
     "المسد", "الإخلاص", "الفلق", "الناس"
   ];
 
-  // قائمة كلمات مرجعية لتحسين التحقق. ليست شاملة، لذلك أي إجابة
-  // صحيحة الحرف وغير موجودة هنا تُقبل مبدئياً وتُعلَّم "غير مؤكدة"
-  // (انظر evaluateAnswer) بدلاً من إلغائها.
-  const SAMPLE_WORDS = {
-    ANIMAL: [
-      "أسد", "نمر", "فيل", "زرافة", "حصان", "جمل", "قطة", "كلب", "غزال", "أرنب",
-      "حوت", "بطريق", "دب", "ذئب", "ثعلب", "ضبع", "خروف", "ماعز", "بقرة", "دجاجة",
-      "ديك", "حمامة", "نسر", "صقر", "بومة", "عصفور", "سمكة", "قرش", "سلحفاة", "ضفدع",
-      "ثعبان", "نحلة", "نملة", "فراشة", "عنكبوت", "جراد", "خفاش", "قرد", "كنغر", "دودة"
-    ],
-    PERSON: [
-      "أحمد", "محمد", "علي", "عمر", "خالد", "سارة", "فاطمة", "ليلى", "نور", "يوسف",
-      "مريم", "طارق", "حسن", "حسين", "عائشة", "زينب", "رنا", "هدى", "سلمى", "رامي",
-      "سامي", "كريم", "وليد", "ياسر", "عادل", "فهد", "سلطان", "نورة", "ريم", "دانة",
-      "لمى", "منى", "سعاد", "نادية", "هالة", "غادة", "رشا", "عبلة", "أنس", "بشار"
-    ],
-    INANIMATE: [
-      "قلم", "كتاب", "باب", "كرسي", "طاولة", "هاتف", "ساعة", "مفتاح", "كأس", "مرآة",
-      "حقيبة", "سفينة", "سيارة", "طائرة", "قطار", "دراجة", "نافذة", "سرير", "وسادة", "ثلاجة",
-      "مكواة", "ملعقة", "شوكة", "سكين", "صحن", "كوب", "مصباح", "مروحة", "تلفاز", "حاسوب",
-      "لوحة", "مقص", "مسطرة", "ممحاة", "دفتر", "محفظة", "نظارة", "قميص", "حذاء", "قبعة"
-    ],
-    PLANT: [
-      "موز", "تفاح", "برتقال", "عنب", "تين", "نخلة", "وردة", "ياسمين", "ريحان", "زيتون",
-      "رمان", "ليمون", "خوخ", "مشمش", "كمثرى", "فراولة", "بطيخ", "شمام", "أناناس", "مانجو",
-      "جوافة", "توت", "صبار", "نعناع", "بابونج", "زعتر", "شجرة", "عشب", "قمح", "أرز",
-      "شعير", "ذرة", "بامية", "خيار", "طماطم", "بصل", "ثوم", "جزر", "فجل", "بقدونس"
-    ],
-    COUNTRY: [
-      "السعودية", "مصر", "الإمارات", "قطر", "الكويت", "البحرين", "عمان", "الأردن", "لبنان", "المغرب",
-      "تونس", "الجزائر", "ليبيا", "السودان", "اليمن", "سوريا", "العراق", "فلسطين", "موريتانيا", "الصومال",
-      "جيبوتي", "تركيا", "إيران", "باكستان", "الهند", "الصين", "اليابان", "كوريا", "إندونيسيا", "ماليزيا",
-      "نيجيريا", "كينيا", "إثيوبيا", "السنغال", "البرازيل", "الأرجنتين", "كندا", "أمريكا", "فرنسا", "ألمانيا",
-      "إيطاليا", "إسبانيا", "روسيا", "بريطانيا"
-    ]
-  };
+  // تُحمَّل القائمة المرجعية للكلمات من words.json عند بدء التطبيق.
+  let WORD_LISTS = {};
 
   const appContainer = document.getElementById("appContainer");
   const themeToggleBtn = document.getElementById("themeToggleBtn");
@@ -78,7 +44,7 @@
   let homeMode = "NONE";
   let formError = "";
   let tickInterval = null;
-  let lookupQuery = "";
+  let lookup = null;
   let disputeModal = null;
 
   function initTheme() {
@@ -117,6 +83,17 @@
 
   function setCurrentUser(user) {
     localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(user));
+  }
+
+  async function loadWordLists() {
+    try {
+      const res = await fetch("words.json", { cache: "no-cache" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      WORD_LISTS = await res.json();
+    } catch (err) {
+      console.warn("تعذر تحميل words.json؛ سيستمر اللعب دون قاموس مرجعي.", err);
+      WORD_LISTS = {};
+    }
   }
 
   function makeCode() {
@@ -192,7 +169,7 @@
     if (!matchesLetter(trimmed, letter, pos)) return "INVALID";
 
     const norm = normalizeWord(trimmed);
-    const list = catKey === "SURAH" ? QURAN_SURAHS : (SAMPLE_WORDS[catKey] || []);
+    const list = catKey === "SURAH" ? QURAN_SURAHS : (WORD_LISTS[catKey] || []);
     const found = list.some((item) => normalizeWord(item) === norm);
     return found ? "VALID" : "UNVERIFIED";
   }
@@ -675,7 +652,7 @@
                   <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                     <span class="pill">${ans.points} نقطة</span>
                     ${hasWord ? `
-                      <button type="button" class="btn btn-gray btn-sm lookup-btn" data-q="${escapeHtml(ans.raw)}">تحقق</button>
+                      <button type="button" class="btn btn-gray btn-sm lookup-btn" data-q="${escapeHtml(ans.raw)}" data-known="${ans.status === "VALID" ? "1" : "0"}">تحقق</button>
                       ${p.id !== me.id ? `<button type="button" class="btn btn-gray btn-sm dispute-open-btn" data-pid="${p.id}" data-cat="${cat.key}" data-word="${ans.raw.replace(/"/g, "&quot;")}">اعتراض</button>` : ""}
                     ` : ""}
                   </div>
@@ -685,14 +662,17 @@
           </section>
         `).join("")}
 
-        ${lookupQuery ? `
+        ${lookup ? `
           <div class="modal-overlay" id="lookupOverlay">
             <div class="modal" role="dialog" aria-modal="true" aria-label="التحقق من الكلمة">
               <p class="muted" style="text-align:center; margin-bottom:6px">تحقق من الكلمة</p>
-              <p class="lookup-word">${escapeHtml(lookupQuery)}</p>
+              <p class="lookup-word">${escapeHtml(lookup.word)}</p>
+              <p class="lookup-verdict ${lookup.known ? "is-known" : "is-unknown"}">
+                ${lookup.known ? "✓ موجودة في المرجع" : "غير موجودة في المرجع — يمكنك البحث"}
+              </p>
               <div class="grid-2">
-                <a class="btn btn-red" style="text-decoration:none; text-align:center" target="_blank" rel="noopener noreferrer" href="https://www.google.com/search?q=${encodeURIComponent(lookupQuery)}">بحث Google</a>
-                <a class="btn btn-gray" style="text-decoration:none; text-align:center" target="_blank" rel="noopener noreferrer" href="https://ar.wikipedia.org/w/index.php?search=${encodeURIComponent(lookupQuery)}">بحث Wikipedia</a>
+                <a class="btn btn-red" style="text-decoration:none; text-align:center" target="_blank" rel="noopener noreferrer" href="https://www.google.com/search?q=${encodeURIComponent(lookup.word)}">بحث Google</a>
+                <a class="btn btn-gray" style="text-decoration:none; text-align:center" target="_blank" rel="noopener noreferrer" href="https://ar.wikipedia.org/w/index.php?search=${encodeURIComponent(lookup.word)}">بحث Wikipedia</a>
               </div>
               <button id="closeLookupBtn" type="button" class="btn btn-gray btn-full field">إغلاق</button>
             </div>
@@ -843,20 +823,23 @@
 
     document.querySelectorAll(".lookup-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        lookupQuery = btn.getAttribute("data-q") || "";
+        lookup = {
+          word: btn.getAttribute("data-q") || "",
+          known: btn.getAttribute("data-known") === "1"
+        };
         render();
       });
     });
 
     document.getElementById("lookupOverlay")?.addEventListener("click", (e) => {
       if (e.target.id === "lookupOverlay") {
-        lookupQuery = "";
+        lookup = null;
         render();
       }
     });
 
     document.getElementById("closeLookupBtn")?.addEventListener("click", () => {
-      lookupQuery = "";
+      lookup = null;
       render();
     });
 
@@ -1000,4 +983,5 @@
 
   initTheme();
   render();
+  loadWordLists();
 })();
